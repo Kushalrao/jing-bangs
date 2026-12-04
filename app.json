@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Onboarding V2",
+    "slug": "onboarding-v2",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.kushal.prototype.onboardingv2"
+    },
+    "android": {
+      "package": "com.kushal.prototype.onboardingv2",
+      "adaptiveIcon": {
+        "backgroundColor": "#F3F4F2",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/GTWalsheim-Regular.otf",
+            "./assets/fonts/GTWalsheim-Medium.otf",
+            "./assets/fonts/Reckless-Regular.otf",
+            "./assets/fonts/Reckless-RegularItalic.otf",
+            "./assets/fonts/Reckless-Medium.otf",
+            "./assets/fonts/Reckless-MediumItalic.otf",
+            "./assets/fonts/Reckless-SemiBold.otf",
+            "./assets/fonts/RecklessCondensed-SemiBold.otf",
+            "./assets/fonts/GTSuperText-Medium.otf"
+          ]
+        }
+      ],
+      "expo-video",
+      "expo-asset"
+    ]
+  }
+}
