@@ -17,9 +17,9 @@ Last updated 2026-12-04.
    installs. Reading files, `stat`, `diff` against a copy, and the two import scripts in `scripts/` (which only
    read it) are fine. This is a standing instruction from the owner.
 2. All work happens in this directory, `/Users/kushal/onboarding v2 react`. **The path contains spaces: quote it.**
-3. It is a git repository since 2026-12-04, pushed to the private GitHub repo `Kushalrao/onboarding-v2-react` (branch `main`). Commit and push only when the owner asks.
+3. It is a git repository since 2026-12-04, pushed to the public GitHub repo `Kushalrao/jing-bangs` (branch `main`). Commit and push only when the owner asks.
 4. Run `npx tsc --noEmit` and `npx expo lint` before calling anything done. Expected today: 0 type errors, and
-   lint at `0 errors, 149 warnings` (the warnings are React Compiler readiness rules, downgraded on purpose in
+   lint at `0 errors, 154 warnings` (the warnings are React Compiler readiness rules, downgraded on purpose in
    `eslint.config.js`; Reanimated's `value.value = …` trips them).
 5. The iOS source is the spec, and **it changes** (see "Keeping in sync with iOS"). When asked to "update",
    "sync", or "make changes as per the original", that means: find what changed in the Swift and port it.
@@ -513,6 +513,13 @@ Deliberate or accepted; do not "fix" them without being asked.
   drawn here. The advisor's composer comes out of the 294 pill, not the 348 field. On the portfolio page the sheet
   rests by `snapToOffsets`, not iOS's soft spring, and a hold on the card's chart under the sheet does not lift it.
   `AdvisorFootBlur` is a deepening veil.
+- **The dial's turn (2026-12-04, for smoothness):** the drag round the dial is followed on the UI thread
+  (`MutualFundRankBadge.tsx`, the pan's worklets); the JS side is asked once to let it begin (`beginTurn`) and told
+  as each rank goes by (`ticked`). The fund page changes the dial, name and bar at once and its cards a moment
+  later (`cardsFund`, `useDeferredValue`, and the Market cards in a `useMemo`); on iOS they change in one pass. The
+  coin's sideways flip is still driven from JS. On the emulator the drag drew about 31 to 37 frames a second both
+  before and after, so the dial's own per-frame redraw (every path, paint and blurred shadow rebuilt each frame) is
+  the likely limit that is left; caching its unchanging parts is not done.
 
 ## Things that cost time before
 

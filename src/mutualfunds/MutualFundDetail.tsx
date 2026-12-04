@@ -1,6 +1,6 @@
 import { Canvas, Oval, Group } from '@shopify/react-native-skia';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler, Image, Pressable, ScrollView, StyleProp, StyleSheet, TextProps, useWindowDimensions, View, ViewStyle,
 } from 'react-native';
@@ -252,6 +252,12 @@ function FundPage({
   const [turned, setTurned] = useState<MutualFund | null>(null);
   /** The fund the page shows */
   const fund = turned ?? opened;
+  /**
+   * The fund the cards under the tabs show: the same, a moment later. The dial, the name over it and the bar change
+   * with the turn; the cards, which are most of the page's work, follow as soon as there is time, so that the dial
+   * is not kept waiting for them at every rank it is turned past. (On iOS they change in the one pass.)
+   */
+  const cardsFund = useDeferredValue(fund);
   /** The funds the dial turns through: the ones the opened fund is ranked among */
   const ranking = FundRanking.of(opened);
   /**
@@ -304,7 +310,7 @@ function FundPage({
   const switchGrow = useSharedValue(0);
   const switchClosing = useRef(false);
   /** Each period's curve, for the figures under the pop-up's chart */
-  const charts = useMemo(() => chartsFor(fund), [fund]);
+  const charts = useMemo(() => chartsFor(cardsFund), [cardsFund]);
   // The chart is drawn 364 across, the frame's card; on a narrower screen it is drawn smaller to fit its card
   const fit = Math.min(1, (size.width - 2 * SpacingScale.spaceMdLg) / 364);
 
@@ -447,7 +453,7 @@ function FundPage({
   // MARK: The cards
 
   const chart = (look: 'sheet' | 'card' | 'popUp', held = false) => (
-    <ChartBox fund={fund} look={look} fit={fit} period={period} onPeriod={held ? () => {} : setPeriod} onReading={held ? undefined : setReading} />
+    <ChartBox fund={cardsFund} look={look} fit={fit} period={period} onPeriod={held ? () => {} : setPeriod} onReading={held ? undefined : setReading} />
   );
   /** What is in the card's page's chart card: the chart, then the facts, then the date they are of */
   const growthBody = (held = false) => (
@@ -456,7 +462,7 @@ function FundPage({
       {chart('card', held)}
       {/* Gap: the facts start 17 under the chart's 310, no spacing token */}
       <View style={{ alignSelf: 'stretch', marginTop: 17 }}>
-        <Columns all={fund.facts} leading={3} />
+        <Columns all={cardsFund.facts} leading={3} />
       </View>
       {/* 541:11322: Lb2 in the tertiary ink. Gap: 19 under the facts, no spacing token */}
       <View style={{ alignSelf: 'stretch', height: 17, justifyContent: 'center', paddingLeft: SpacingScale.spaceLg, marginTop: 19 }}>
@@ -468,16 +474,16 @@ function FundPage({
   /** The few words under a picture card's title. The frame has the same for all three, as written */
   const pictureWords = 'What the fund holds hybrid fund here in simple paragraph';
   /** 541:11943: "Holdings", with the fund's holdings as a map at its trailing side. A tap opens them all out */
-  const holdingsCard = <FundPictureCard title="Holdings" words={pictureWords} trailing={17} picture={<FundHoldingsMap holdings={fund.holdings} />} />;
+  const holdingsCard = <FundPictureCard title="Holdings" words={pictureWords} trailing={17} picture={<FundHoldingsMap holdings={cardsFund.holdings} />} />;
   /** 541:12093: "Sector exposure", a ring of the fund's five largest sectors. A tap opens them all out */
   const sectorsCard = (
-    <FundPictureCard title="Sector exposure" words={pictureWords} trailing={35} picture={<FundPie shares={fund.sectors.slice(0, 5).map((each) => each.share)} />} />
+    <FundPictureCard title="Sector exposure" words={pictureWords} trailing={35} picture={<FundPie shares={cardsFund.sectors.slice(0, 5).map((each) => each.share)} />} />
   );
   /**
    * 541:12061: "Market cap split", a ring of the fund's split by company size. The frame writes "₹4.82L" over
    * "Total value" in the ring's middle, as its ring does where nothing else is given it: kept as written
    */
-  const capSplit = capSplitOf(fund);
+  const capSplit = capSplitOf(cardsFund);
   const capSplitCard = (
     <View accessible accessibilityLabel={`Market cap split: ${capSplit.map((each) => `${each.name} ${Math.trunc(each.share)} percent`).join(', ')}`}>
       <FundPictureCard
@@ -487,8 +493,8 @@ function FundPage({
     </View>
   );
 
-  const holdings = <Boxed title="Fund holdings"><LargestHoldings fund={fund} /></Boxed>;
-  const sectors = <Boxed title="Sectors exposure"><LargestSectors fund={fund} /></Boxed>;
+  const holdings = <Boxed title="Fund holdings"><LargestHoldings fund={cardsFund} /></Boxed>;
+  const sectors = <Boxed title="Sectors exposure"><LargestSectors fund={cardsFund} /></Boxed>;
 
   /**
    * One of the page's cards on its own, as it rests on the page: for a copy of it lifted over the page. The chart
@@ -500,18 +506,18 @@ function FundPage({
         return layout === 'card'
           ? <Surface>{growthBody(true)}</Surface>
           : <View style={{ backgroundColor: ColorScale.surfaceSunken1 }}>{chart('sheet', true)}</View>;
-      case 'basics': return <Basics fund={fund} />;
+      case 'basics': return <Basics fund={cardsFund} />;
       case 'holdings': return layout === 'card' ? holdingsCard : holdings;
       case 'sectors': return layout === 'card' ? sectorsCard : sectors;
-      case 'charges': return layout === 'card' ? <ChargeLines fund={fund} /> : <Charges fund={fund} />;
-      case 'managers': return <Managers fund={fund} />;
+      case 'charges': return layout === 'card' ? <ChargeLines fund={cardsFund} /> : <Charges fund={cardsFund} />;
+      case 'managers': return <Managers fund={cardsFund} />;
     }
   };
 
   /** A card of the page as a widget: a hold lifts it out with questions, and a swipe to the right sends it to the advisor */
   const asking = (which: FundSection, card: React.ReactNode, style?: StyleProp<ViewStyle>) => (
     <Askable
-      context={fundCard(fund, which, () => section(which))}
+      context={fundCard(cardsFund, which, () => section(which))}
       radius={which === 'growth' && layout === 'sheet' ? 0 : RadiusTokens.radius23}
       style={style ?? { alignSelf: 'stretch' }}
     >
@@ -547,8 +553,8 @@ function FundPage({
   /** What the card holds on the page, which the pop-up starts as */
   const compact = (which: PopSection): React.ReactNode => {
     switch (which) {
-      case 'holdings': return layout === 'card' ? holdingsCard : <BoxedBody title="Fund holdings"><LargestHoldings fund={fund} /></BoxedBody>;
-      case 'sectors': return layout === 'card' ? sectorsCard : <BoxedBody title="Sectors exposure"><LargestSectors fund={fund} /></BoxedBody>;
+      case 'holdings': return layout === 'card' ? holdingsCard : <BoxedBody title="Fund holdings"><LargestHoldings fund={cardsFund} /></BoxedBody>;
+      case 'sectors': return layout === 'card' ? sectorsCard : <BoxedBody title="Sectors exposure"><LargestSectors fund={cardsFund} /></BoxedBody>;
       case 'growth': return layout === 'card' ? growthBody(true) : chart('sheet', true);
     }
   };
@@ -556,8 +562,8 @@ function FundPage({
   /** What the pop-up holds once it is open */
   const expanded = (which: PopSection): React.ReactNode => {
     switch (which) {
-      case 'holdings': return <AllHoldings fund={fund} onClose={closePopUp} />;
-      case 'sectors': return <AllSectors fund={fund} onClose={closePopUp} />;
+      case 'holdings': return <AllHoldings fund={cardsFund} onClose={closePopUp} />;
+      case 'sectors': return <AllSectors fund={cardsFund} onClose={closePopUp} />;
       case 'growth':
         return (
           // The chart's pop-up, in the manner of the holdings': the chart, taller, and under it what the NAV has
@@ -566,7 +572,7 @@ function FundPage({
             {/* Gap: 17 under the chart, as in the card; no spacing token */}
             <View style={{ alignItems: 'center', gap: 17 }}>
               {chart('popUp')}
-              <Columns all={spread(fund, period, charts[period].series)} leading={2} />
+              <Columns all={spread(cardsFund, period, charts[period].series)} leading={2} />
             </View>
           </PopUpBody>
         );
@@ -652,7 +658,7 @@ function FundPage({
    * What is under "Market": 541:10823's cards, 23 apart, in the frame's order. It took away the calculator and the
    * rating written large, which no frame had given a place among them
    */
-  const market = (
+  const market = useMemo(() => (
     // Gap: 23 between the cards and 28 under the row, no spacing tokens
     <View style={{ alignSelf: 'stretch', gap: 23, marginTop: 28 }}>
       {/* The advisor's two cards are widgets too: held to lift them out with questions, swiped right to send them to
@@ -669,15 +675,15 @@ function FundPage({
       {opening('holdings', holdingsCard)}
       {capSplitCard}
       {opening('sectors', sectorsCard)}
-      <FundMinimums sip={fact(fund, 'Min SIP')} />
-      {asking('charges', <ChargeLines fund={fund} />)}
-      {asking('managers', <Managers fund={fund} />)}
-      <FundHouseCard house={fund.house} logo={logoOf(fund)} />
+      <FundMinimums sip={fact(cardsFund, 'Min SIP')} />
+      {asking('charges', <ChargeLines fund={cardsFund} />)}
+      {asking('managers', <Managers fund={cardsFund} />)}
+      <FundHouseCard house={cardsFund.house} logo={logoOf(cardsFund)} />
       {/* 541:14860: what the page ends with, the screen's whole width. "View research" has no frame for what it
           opens: here it goes to the page's "Research", at its top */}
       <View style={{ marginHorizontal: -SpacingScale.spaceMdLg }}>
         <FundRankReview
-          rank={rank} among={ranking.among} score={score}
+          rank={ranking.rank(cardsFund)} among={ranking.among} score={ranking.score(cardsFund)}
           onResearch={() => {
             Haptics.tap();
             setPicked(1);
@@ -686,7 +692,11 @@ function FundPage({
         />
       </View>
     </View>
-  );
+    // Made again only when what the cards show changes, so that a turn of the dial, which changes the fund over them
+    // first, leaves them as they are until their own fund follows. What they call (`open`, `openSwitchPlan`,
+    // `section`) reads only these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [cardsFund, ranking, layout, period, fit, popUp, rankSheet, switchPlan, ask.held]);
 
   const placed = useAnimatedStyle(() => ({ marginTop: dialTop.value }));
   const saidRoom = useAnimatedStyle(() => ({ height: saidTall.value }));

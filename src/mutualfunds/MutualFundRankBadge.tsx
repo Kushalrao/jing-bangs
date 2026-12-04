@@ -6,10 +6,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityActionEvent, StyleSheet, View } from 'react-native';
 import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, {
-  Easing, SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming,
+  Easing, SharedValue, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
-import { animate, ColorScale, easeIn, easeInOut, easeOut, GapText, Haptics, hex, instant, Motion, spring } from '../ds';
+import { animate, ColorScale, easeIn, easeInOut, easeOut, GapText, Haptics, hex, instant, Motion, spring, springConfig } from '../ds';
 import { useWidgetGesturesSuspended } from './AdvisorBar';
 import { FundRanking } from './data';
 
@@ -1062,17 +1063,22 @@ function drawOne(canvas: SkCanvas) {
 // MARK: - Turning
 
 /** How far round the dial a place is, in degrees from the top, clockwise */
-const roundOf = (at: Point) => (Math.atan2(at.x - middle.x, -(at.y - middle.y)) * 180) / Math.PI;
+const roundOf = (at: Point) => {
+  'worklet';
+  return (Math.atan2(at.x - middle.x, -(at.y - middle.y)) * 180) / Math.PI;
+};
 /** The outer part, where a drag turns through the ranks: from just outside the ring to a little past the dial's edge */
 const outerPart = { from: 56, to: 108 };
 /** How far round the finger goes for one rank: an hour */
 const turnStep = 30.0;
 const onOuterPart = (at: Point) => {
+  'worklet';
   const far = Math.hypot(at.x - middle.x, at.y - middle.y);
   return far >= outerPart.from && far <= outerPart.to;
 };
 /** The finger, there, is going round the dial more than in or out across it */
 const goesRound = (way: Point, at: Point) => {
+  'worklet';
   const out = { x: at.x - middle.x, y: at.y - middle.y };
   const far = Math.max(Math.hypot(out.x, out.y), 1);
   const across = Math.abs(way.x * out.x + way.y * out.y) / far;
@@ -1080,9 +1086,13 @@ const goesRound = (way: Point, at: Point) => {
   return round > across * 0.8;
 };
 /** The rank a turn of `degrees` from `rank` comes to, among `ranks`: one every hour, no further than the first or last */
-const rankAfter = (rank: number, degrees: number, ranks: number) => Math.min(Math.max(rank + rounded(degrees / turnStep), 1), Math.max(ranks, 1));
+const rankAfter = (rank: number, degrees: number, ranks: number) => {
+  'worklet';
+  return Math.min(Math.max(rank + rounded(degrees / turnStep), 1), Math.max(ranks, 1));
+};
 /** How far the outer part goes for a turn: with the finger between the first rank and the last, a fifth as far past */
 const resisted = (degrees: number, rank: number, ranks: number) => {
+  'worklet';
   const low = (1 - rank) * turnStep;
   const high = (Math.max(ranks, 1) - rank) * turnStep;
   if (degrees < low) return low + (degrees - low) * 0.2;
@@ -1097,6 +1107,7 @@ const heldChange = spring(0.42, 0.82);
 const driftShare = 0.2;
 const driftMost = 28;
 const driftFor = (moved: Point): Point => {
+  'worklet';
   const far = Math.hypot(moved.x, moved.y);
   if (far <= 0.01) return { x: 0, y: 0 };
   const reach = Math.min(far * driftShare, driftMost) / far;
@@ -1111,6 +1122,8 @@ const BEAT = 0.11;
 /** How long after one digit of the rank the next comes */
 const DIGIT_LAG = 0.28;
 const detent = spring(0.36, 0.72);
+/** The same, as the UI thread starts it when a turn is let go (a spring's numbers are not made in a worklet) */
+const detentSpring = springConfig(0.36, 0.72);
 const dragLand = spring(0.45, 0.82);
 const rippleBackMotion = spring(0.32, 0.9);
 const FLIP_TIME = 0.75;
@@ -1226,6 +1239,8 @@ export function FundRankBadge({ rank = '1', score = 3.7, ranks = 1, showing = 'r
   const driftX = useSharedValue(0);
   const driftY = useSharedValue(0);
   const held = useRef(false);
+  /** `held`, for the UI thread, which moves the dial with the finger */
+  const heldOn = useSharedValue(false);
   const landing = useRef(0);
   /** How far round the outer part has been turned, in degrees, and where it was when the drag began */
   const spin = useSharedValue(0);
@@ -1238,11 +1253,31 @@ export function FundRankBadge({ rank = '1', score = 3.7, ranks = 1, showing = 'r
   const dragFrom = useRef<number | null>(null);
   const dragShare = useRef(0);
   const pastEdge = useRef(false);
-  /** A drag round the outer part: the rank it began at, how far round since, where round it was last, the rank now */
+  /** A drag round the outer part: the rank it began at, and the rank now */
   const turnFrom = useRef<number | null>(null);
-  const turnedBy = useRef(0);
-  const turnLast = useRef(0);
   const turnedTo = useRef(0);
+  /** This drag was not let begin when it first asked (the dial was busy): it is counted from where it then is */
+  const turnRefused = useRef(false);
+  /**
+   * The drag itself is followed on the UI thread, so that the wheel goes with the finger while the page is busy
+   * showing the fund turned to. Where the finger went down, which drag it is (0 not yet, 1 round the ranks, 2 the coin
+   * over) and whether that has been settled; then the turn: whether the first move has been seen, whether this side has
+   * let it begin (`turnOn`, and `turnFresh` when it is to be counted from here), the rank and the wheel's turn it began
+   * at, the ranks there are, how far round the finger has gone, where round it was last, and the rank it is now at.
+   */
+  const dragStartX = useSharedValue(0);
+  const dragStartY = useSharedValue(0);
+  const dragMode = useSharedValue(0);
+  const dragDecided = useSharedValue(false);
+  const turnSeen = useSharedValue(false);
+  const turnOn = useSharedValue(false);
+  const turnFresh = useSharedValue(false);
+  const turnBase = useSharedValue(1);
+  const turnRanks = useSharedValue(1);
+  const spinBase = useSharedValue(0);
+  const turnedBy = useSharedValue(0);
+  const turnLast = useSharedValue(0);
+  const turnNow = useSharedValue(1);
 
   // SwiftUI's `DispatchQueue.main.asyncAfter`, cleared if the page goes first
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
@@ -1471,17 +1506,11 @@ export function FundRankBadge({ rank = '1', score = 3.7, ranks = 1, showing = 'r
 
   // MARK: Held
 
+  /** Held, the dial goes with the finger: the UI thread moves it (`moved`, in the gestures) */
   const hold = () => {
     held.current = true;
+    heldOn.value = true;
     animate(heldShare, 1, heldChange);
-  };
-
-  /** The dial goes with the finger while it is held */
-  const drifted = (moved: Point) => {
-    if (!held.current) return;
-    const drift = driftFor(moved);
-    driftX.value = drift.x;
-    driftY.value = drift.y;
   };
 
   /** Let go, it is back in its place and at its size, and as it lands there, one soft tick: the only one letting go gives */
@@ -1490,6 +1519,7 @@ export function FundRankBadge({ rank = '1', score = 3.7, ranks = 1, showing = 'r
     landing.current += 1;
     const mine = landing.current;
     held.current = false;
+    heldOn.value = false;
     animate(driftX, 0, heldChange);
     animate(driftY, 0, heldChange);
     animate(heldShare, 0, heldChange, (finished) => {
@@ -1555,45 +1585,52 @@ export function FundRankBadge({ rank = '1', score = 3.7, ranks = 1, showing = 'r
 
   // MARK: Turned through the ranks
 
-  /** The finger is at `at` round the outer part: the wheel goes round with it, a tick as each rank goes by */
-  const turned = (at: Point) => {
-    const now = roundOf(at);
-    const from = turnFrom.current;
-    if (from === null) {
-      const current = Number.parseInt(props.current.rank, 10);
-      if (busy.current || onBack.current || stage.current !== 5 || Number.isNaN(current)) return;
-      turnFrom.current = current;
-      turnedTo.current = current;
-      turnedBy.current = 0;
-      turnLast.current = now;
-      spinFrom.current = spinNow.current;
-      hold();
-      Haptics.prepare();
+  /**
+   * A drag round the outer part asks to begin: the UI thread follows the finger and turns the wheel with it (`moved`,
+   * in the gestures), and asks here, where what the dial is doing is known. It asks with every move until it is let.
+   */
+  const beginTurn = () => {
+    if (turnFrom.current !== null) return;
+    const current = Number.parseInt(props.current.rank, 10);
+    if (busy.current || onBack.current || stage.current !== 5 || Number.isNaN(current)) {
+      turnRefused.current = true;
       return;
     }
-    // The shorter way round from where the finger last was
-    let moved = now - turnLast.current;
-    if (moved > 180) moved -= 360;
-    else if (moved < -180) moved += 360;
-    turnedBy.current += moved;
-    turnLast.current = now;
-    spinNow.current = spinFrom.current + resisted(turnedBy.current, from, props.current.ranks);
-    spin.value = spinNow.current;
-    const next = rankAfter(from, turnedBy.current, props.current.ranks);
-    if (next === turnedTo.current) return;
+    turnFrom.current = current;
+    turnedTo.current = current;
+    spinFrom.current = spinNow.current;
+    turnBase.value = current;
+    turnNow.value = current;
+    turnRanks.value = props.current.ranks;
+    spinBase.value = spinNow.current;
+    turnFresh.value = turnRefused.current;
+    turnRefused.current = false;
+    // Last, so that the UI thread has all of the above when it sees this
+    turnOn.value = true;
+    hold();
+    Haptics.prepare();
+  };
+
+  /** The wheel has been turned to another rank: a tick, and the page is told */
+  const ticked = (next: number) => {
+    if (turnFrom.current === null || next === turnedTo.current) return;
     turnedTo.current = next;
     Haptics.tabInner();
     props.current.onTurn?.(next);
   };
 
-  /** The drag round the outer part let go: it settles on the hour of the rank it was turned to */
+  /**
+   * The drag round the outer part let go: it settles on the hour of the rank it was turned to. The UI thread has set
+   * the wheel going there as the finger left; here is what this side keeps of it.
+   */
   const turnLetGo = () => {
+    turnRefused.current = false;
     released();
     const from = turnFrom.current;
     if (from === null) return;
     turnFrom.current = null;
+    turnOn.value = false;
     spinNow.current = spinFrom.current + (turnedTo.current - from) * turnStep;
-    animate(spin, spinNow.current, detent);
   };
 
   // MARK: Dragged over
@@ -1657,63 +1694,127 @@ export function FundRankBadge({ rank = '1', score = 3.7, ranks = 1, showing = 'r
    * going say so; otherwise it is the page's scroll's. One pan decides by hand which of the two drags it is: round the
    * outer part it turns through the ranks; sideways inside it, it turns the coin over.
    */
-  const drag = useRef<{ start: Point; mode: 'flip' | 'turn' | null; decided: boolean }>({ start: { x: 0, y: 0 }, mode: null, decided: false });
-  const down = (at: Point) => {
-    drag.current = { start: at, mode: null, decided: false };
-  };
-  const decide = (at: Point, tag: number) => {
-    const now = drag.current;
-    if (now.decided) return;
-    const way = { x: at.x - now.start.x, y: at.y - now.start.y };
-    if (Math.hypot(way.x, way.y) < 6) return;
-    now.decided = true;
-    const whole = props.current.showing === 'rank';
-    if (whole && onOuterPart(at) && goesRound(way, at)) now.mode = 'turn';
-    else if (whole && !onOuterPart(at) && Math.abs(way.x) > Math.abs(way.y) * 1.2) now.mode = 'flip';
-    if (now.mode) GestureStateManager.activate(tag);
-    else GestureStateManager.fail(tag);
-  };
-  const moved = (at: Point, translation: Point) => {
-    const mode = drag.current.mode;
-    if (mode === 'turn') turned(at);
-    else if (mode === 'flip') dragged(translation.x);
-    drifted(translation);
-  };
-  const ended = (velocity: number) => {
-    const mode = drag.current.mode;
-    drag.current.mode = null;
-    if (mode === 'turn') turnLetGo();
-    else if (mode === 'flip') letGo(velocity);
-  };
-
-  // The gestures are made once and read what they call from here, so a render while a finger is down leaves them be
-  const latest = useRef({ tapped, down, decide, moved, ended });
+  // The gesture is made once and calls this side through here, so a render while a finger is down leaves it be
+  const latest = useRef({ tapped, beginTurn, ticked, turnLetGo, dragged, letGo });
   useEffect(() => {
-    latest.current = { tapped, down, decide, moved, ended };
+    latest.current = { tapped, beginTurn, ticked, turnLetGo, dragged, letGo };
   });
+  const calls = useMemo(
+    () => ({
+      beginTurn: () => latest.current.beginTurn(),
+      ticked: (next: number) => latest.current.ticked(next),
+      turnLetGo: () => latest.current.turnLetGo(),
+      dragged: (dx: number) => latest.current.dragged(dx),
+      letGo: (velocity: number) => latest.current.letGo(velocity),
+    }),
+    [],
+  );
   const touchable = showing === 'rank';
   const pan = usePanGesture(
     useMemo(
-      () => ({
-        runOnJS: true,
-        manualActivation: true,
-        enabled: !suspended && touchable,
-        hitSlop: 12,
-        onTouchesDown: (event: { allTouches: { x: number; y: number }[] }) => {
-          const touch = event.allTouches[0];
-          if (touch) latest.current.down({ x: touch.x, y: touch.y });
-        },
-        onTouchesMove: (event: { allTouches: { x: number; y: number }[]; handlerTag: number }) => {
-          const touch = event.allTouches[0];
-          if (touch) latest.current.decide({ x: touch.x, y: touch.y }, event.handlerTag);
-        },
-        onActivate: (event: { x: number; y: number; translationX: number; translationY: number }) =>
-          latest.current.moved({ x: event.x, y: event.y }, { x: event.translationX, y: event.translationY }),
-        onUpdate: (event: { x: number; y: number; translationX: number; translationY: number }) =>
-          latest.current.moved({ x: event.x, y: event.y }, { x: event.translationX, y: event.translationY }),
-        onDeactivate: (event: { velocityX: number }) => latest.current.ended(event.velocityX),
-        onFinalize: () => latest.current.ended(0),
-      }),
+      () => {
+        // On the UI thread: the wheel is turned there, and this side is told only as a rank goes by
+        const moved = (event: { x: number; y: number; translationX: number; translationY: number }) => {
+          'worklet';
+          const mode = dragMode.value;
+          if (mode === 1) {
+            const now = roundOf({ x: event.x, y: event.y });
+            if (!turnSeen.value) {
+              turnSeen.value = true;
+              turnedBy.value = 0;
+            } else {
+              // The shorter way round from where the finger last was
+              let gone = now - turnLast.value;
+              if (gone > 180) gone -= 360;
+              else if (gone < -180) gone += 360;
+              turnedBy.value += gone;
+            }
+            turnLast.value = now;
+            if (!turnOn.value) {
+              scheduleOnRN(calls.beginTurn);
+            } else {
+              if (turnFresh.value) {
+                turnFresh.value = false;
+                turnedBy.value = 0;
+              }
+              const from = turnBase.value;
+              spin.value = spinBase.value + resisted(turnedBy.value, from, turnRanks.value);
+              const next = rankAfter(from, turnedBy.value, turnRanks.value);
+              if (next !== turnNow.value) {
+                turnNow.value = next;
+                scheduleOnRN(calls.ticked, next);
+              }
+            }
+          } else if (mode === 2) {
+            scheduleOnRN(calls.dragged, event.translationX);
+          }
+          // The dial goes with the finger while it is held
+          if (heldOn.value) {
+            const drift = driftFor({ x: event.translationX, y: event.translationY });
+            driftX.value = drift.x;
+            driftY.value = drift.y;
+          }
+        };
+        const ended = (velocity: number) => {
+          'worklet';
+          const mode = dragMode.value;
+          dragMode.value = 0;
+          if (mode === 1) {
+            turnSeen.value = false;
+            if (turnOn.value) {
+              turnOn.value = false;
+              spin.value = withSpring(spinBase.value + (turnNow.value - turnBase.value) * turnStep, detentSpring);
+            }
+            scheduleOnRN(calls.turnLetGo);
+          } else if (mode === 2) {
+            scheduleOnRN(calls.letGo, velocity);
+          }
+        };
+        return {
+          manualActivation: true,
+          // Only the whole dial is turned and flipped (`touchable`)
+          enabled: !suspended && touchable,
+          hitSlop: 12,
+          onTouchesDown: (event: { allTouches: { x: number; y: number }[] }) => {
+            'worklet';
+            const touch = event.allTouches[0];
+            if (!touch) return;
+            dragStartX.value = touch.x;
+            dragStartY.value = touch.y;
+            dragMode.value = 0;
+            dragDecided.value = false;
+            turnSeen.value = false;
+          },
+          onTouchesMove: (event: { allTouches: { x: number; y: number }[]; handlerTag: number }) => {
+            'worklet';
+            const touch = event.allTouches[0];
+            if (!touch || dragDecided.value) return;
+            const at = { x: touch.x, y: touch.y };
+            const way = { x: at.x - dragStartX.value, y: at.y - dragStartY.value };
+            if (Math.hypot(way.x, way.y) < 6) return;
+            dragDecided.value = true;
+            const outer = onOuterPart(at);
+            let mode = 0;
+            if (outer && goesRound(way, at)) mode = 1;
+            else if (!outer && Math.abs(way.x) > Math.abs(way.y) * 1.2) mode = 2;
+            dragMode.value = mode;
+            if (mode !== 0) GestureStateManager.activate(event.handlerTag);
+            else GestureStateManager.fail(event.handlerTag);
+          },
+          onActivate: moved,
+          onUpdate: moved,
+          onDeactivate: (event: { velocityX: number }) => {
+            'worklet';
+            ended(event.velocityX);
+          },
+          onFinalize: () => {
+            'worklet';
+            ended(0);
+          },
+        };
+      },
+      // The shared values are the same ones for as long as the dial is up
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       [suspended, touchable],
     ),
   );
