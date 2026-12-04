@@ -19,7 +19,7 @@ Last updated 2026-12-04.
 2. All work happens in this directory, `/Users/kushal/onboarding v2 react`. **The path contains spaces: quote it.**
 3. It is a git repository since 2026-12-04, pushed to the public GitHub repo `Kushalrao/jing-bangs` (branch `main`). Commit and push only when the owner asks.
 4. Run `npx tsc --noEmit` and `npx expo lint` before calling anything done. Expected today: 0 type errors, and
-   lint at `0 errors, 154 warnings` (the warnings are React Compiler readiness rules, downgraded on purpose in
+   lint at `0 errors, 156 warnings` (the warnings are React Compiler readiness rules, downgraded on purpose in
    `eslint.config.js`; Reanimated's `value.value = …` trips them).
 5. The iOS source is the spec, and **it changes** (see "Keeping in sync with iOS"). When asked to "update",
    "sync", or "make changes as per the original", that means: find what changed in the Swift and port it.
@@ -520,6 +520,14 @@ Deliberate or accepted; do not "fix" them without being asked.
   coin's sideways flip is still driven from JS. On the emulator the drag drew about 31 to 37 frames a second both
   before and after, so the dial's own per-frame redraw (every path, paint and blurred shadow rebuilt each frame) is
   the likely limit that is left; caching its unchanging parts is not done.
+- **A fund's page opening (2026-12-04, for speed):** the page's top (name, dial, tabs) comes in at the tap and the
+  "Market" cards are made just after, in a transition, and fade in (`cardsIn` in `MutualFundDetail.tsx`); on iOS the
+  page comes in whole. The fund pushed over the explore homepage is kept by `PushedFund` under the page
+  (`MutualFundsHomeV2.tsx`), not in the page's own state, so a tap does not draw the whole homepage again first.
+  On the emulator the page's first frame went from about 265 ms after the tap to about 135 (seven opens each).
+- **The fund's name on its page:** on one line or two at its own 35; only a name too long for two lines is set
+  smaller, as on iOS. Android had been setting every two-line name small enough for one, because two lines of 39
+  come to a hair over the name's 78 in whole pixels; the name is now measured in more room than that.
 
 ## Things that cost time before
 

@@ -15,7 +15,7 @@ import {
 import { ListedFund, MutualFundCatalogue } from './catalogue';
 import { kotak, listed, MutualFund } from './data';
 import { categoryNamed, FUND_KINDS, FundCategories, FundCategory, fundsOf, MutualFundCategory } from './MutualFundCategory';
-import { FundPush } from './MutualFundDetail';
+import { FundPush, type FundPushProps } from './MutualFundDetail';
 import { FundsHomeHero, FundsHomeHeroGround } from './MutualFundsHomeHero';
 import { MutualFundInvestment } from './MutualFundInvestment';
 import { MutualFundPortfolio, PORTFOLIO_HOLDINGS, PortfolioHolding } from './MutualFundPortfolio';
@@ -211,8 +211,14 @@ export function MutualFundsHomeV2({ opensFund = false, startsOn, onHome = () => 
   const size = { width: window.width, height: tall ?? window.height };
   const root = useRef<React.ComponentRef<typeof View>>(null);
 
-  /** The fund whose page is pushed over this one; `EXPO_PUBLIC_MF_FUND=1` opens with the drawn fund's already up */
-  const [openedFund, setOpenedFund] = useState<MutualFund | null>(opensFund ? kotak : null);
+  /**
+   * The fund whose page is pushed over this one is `PushedFund`'s to keep, not this page's: a tap on a fund then
+   * draws only the fund's page, and not this whole page again first, which kept the tap waiting. This page opens one
+   * through `openFundPage` and knows one is up by `fundUp`. `EXPO_PUBLIC_MF_FUND=1` opens with the drawn fund's
+   * already up.
+   */
+  const fundUp = useRef(opensFund);
+  const openFundPage = useRef<((fund: MutualFund) => void) | null>(null);
   /**
    * The fund of the portfolio's whose investment details are pushed over this page, and the one still drawn
    * while its page leaves
@@ -285,10 +291,10 @@ export function MutualFundsHomeV2({ opensFund = false, startsOn, onHome = () => 
 
   /** Opens a listed fund's page */
   const openFund = (fund: ListedFund) => {
-    if (openedFund !== null) return;
+    if (fundUp.current) return;
     Haptics.tap();
     input.current?.blur();
-    setOpenedFund(listed(fund));
+    openFundPage.current?.(listed(fund));
   };
   const openFundNow = useRef(openFund);
   openFundNow.current = openFund;
@@ -478,7 +484,7 @@ export function MutualFundsHomeV2({ opensFund = false, startsOn, onHome = () => 
       setOpenedHolding(null);
       return true;
     }
-    if (openedFund !== null) return false;
+    if (fundUp.current) return false;
     if (pickingNow.current) {
       closePeriods();
       return true;
@@ -521,9 +527,10 @@ export function MutualFundsHomeV2({ opensFund = false, startsOn, onHome = () => 
       }}
     >
       {/* The advisor stays at the foot of the page; a fund's page is pushed over it, and the bar is carried across */}
-      <FundPush
-        fund={openedFund}
-        onBack={() => setOpenedFund(null)}
+      <PushedFund
+        opens={openFundPage}
+        up={fundUp}
+        initial={opensFund ? kotak : null}
         size={size}
         footRise={tabsUp ? PILL_RISE : 100}
         footInset={tabsUp ? SpacingScale.spaceXl : undefined}
@@ -761,9 +768,9 @@ export function MutualFundsHomeV2({ opensFund = false, startsOn, onHome = () => 
                 key={pushedCategory.id}
                 category={pushedCategory}
                 onOpen={(fund) => {
-                  if (openedFund !== null) return;
+                  if (fundUp.current) return;
                   Haptics.tap();
-                  setOpenedFund(listed(fund));
+                  openFundPage.current?.(listed(fund));
                 }}
                 onKind={(kind) => {
                   Haptics.tap();
@@ -775,7 +782,7 @@ export function MutualFundsHomeV2({ opensFund = false, startsOn, onHome = () => 
             )}
           </Presence>
         </View>
-      </FundPush>
+      </PushedFund>
 
       {/* 232:18617: what is held of a fund of the portfolio's, pushed in over the page and its foot, with a foot
           of its own */}
@@ -799,6 +806,43 @@ export function MutualFundsHomeV2({ opensFund = false, startsOn, onHome = () => 
  * 437:7147 (129:28190 before it): the search field as it is in the page, 57 tall: the glass and "SEARCH MID CAP". A tap brings search
  * up, and the field goes up into the bar.
  */
+/**
+ * `FundPush` with the fund it pushes kept here, under the page and not in it: opening a fund's page or taking it
+ * back draws this again and leaves the page itself, which is given whole as `children`, as it is.
+ */
+function PushedFund({ opens, up, initial, children, ...push }: Omit<FundPushProps, 'fund' | 'onBack'> & {
+  /** Given the way to open a fund's page */
+  opens: React.RefObject<((fund: MutualFund) => void) | null>;
+  /** Kept at whether a fund's page is up */
+  up: React.RefObject<boolean>;
+  /** The fund whose page is up from the start, if any */
+  initial: MutualFund | null;
+}) {
+  const [fund, setFund] = useState<MutualFund | null>(initial);
+  useEffect(() => {
+    opens.current = (next) => {
+      if (up.current) return;
+      up.current = true;
+      setFund(next);
+    };
+    return () => {
+      opens.current = null;
+    };
+  }, [opens, up]);
+  return (
+    <FundPush
+      fund={fund}
+      onBack={() => {
+        up.current = false;
+        setFund(null);
+      }}
+      {...push}
+    >
+      {children}
+    </FundPush>
+  );
+}
+
 function SearchEntry() {
   return (
     <View

@@ -1,6 +1,6 @@
 import { Canvas, Oval, Group } from '@shopify/react-native-skia';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler, Image, Pressable, ScrollView, StyleProp, StyleSheet, TextProps, useWindowDimensions, View, ViewStyle,
 } from 'react-native';
@@ -215,6 +215,8 @@ const WORDS_IN = easeOut(0.32, 0.18);
 const WORDS_OUT = easeOut(0.14);
 /** The dial turned to another fund: its house and name change over with this */
 const TURN = spring(0.64, 0.8);
+/** The cards under "Market" coming in, once they have been made after the page's top */
+const CARDS_IN = easeOut(0.22);
 /** How far a name travels as it comes in or goes out */
 const TURN_TRAVEL = 84;
 /** `EXPO_PUBLIC_MF_RESEARCH=1` (iOS `-mfResearch`) opens the page on "Research" */
@@ -258,6 +260,15 @@ function FundPage({
    * is not kept waiting for them at every rank it is turned past. (On iOS they change in the one pass.)
    */
   const cardsFund = useDeferredValue(fund);
+  /**
+   * The cards under "Market" are drawn once the page itself is up: its top comes in at the tap, and the cards, which
+   * are two thirds of the page's work, are made while it does and fade in as soon as they are. (On iOS the page comes
+   * in whole.)
+   */
+  const [cardsIn, setCardsIn] = useState(false);
+  useEffect(() => {
+    startTransition(() => setCardsIn(true));
+  }, []);
   /** The funds the dial turns through: the ones the opened fund is ranked among */
   const ranking = FundRanking.of(opened);
   /**
@@ -658,9 +669,9 @@ function FundPage({
    * What is under "Market": 541:10823's cards, 23 apart, in the frame's order. It took away the calculator and the
    * rating written large, which no frame had given a place among them
    */
-  const market = useMemo(() => (
+  const market = useMemo(() => (!cardsIn ? null : (
     // Gap: 23 between the cards and 28 under the row, no spacing tokens
-    <View style={{ alignSelf: 'stretch', gap: 23, marginTop: 28 }}>
+    <Presence show animateOnMount enter={{ opacity: 0, motion: CARDS_IN }} style={{ alignSelf: 'stretch', gap: 23, marginTop: 28 }}>
       {/* The advisor's two cards are widgets too: held to lift them out with questions, swiped right to send them to
           her. A tap on the first opens "Switch fund plan"; no frame draws what the second opens */}
       <Askable context={advisoryCard('switchAdvice', () => <FundSwitchAdvice />)} radius={RadiusTokens.radius27} style={{ alignSelf: 'stretch' }}>
@@ -691,12 +702,12 @@ function FundPage({
           }}
         />
       </View>
-    </View>
+    </Presence>
     // Made again only when what the cards show changes, so that a turn of the dial, which changes the fund over them
     // first, leaves them as they are until their own fund follows. What they call (`open`, `openSwitchPlan`,
     // `section`) reads only these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [cardsFund, ranking, layout, period, fit, popUp, rankSheet, switchPlan, ask.held]);
+  )), [cardsIn, cardsFund, ranking, layout, period, fit, popUp, rankSheet, switchPlan, ask.held]);
 
   const placed = useAnimatedStyle(() => ({ marginTop: dialTop.value }));
   const saidRoom = useAnimatedStyle(() => ({ height: saidTall.value }));
@@ -973,16 +984,22 @@ function Named({ fund, way, onDirect }: { fund: MutualFund; way: number; onDirec
           // 433:5136. Gap: Outfit SemiBold 35/39 in the frame, which the app does not have; GT Walsheim Md 35/39
           // here, which has no text style. The name has the frame's two lines' room whatever its length, so that
           // the dial under it stays where it is as it is turned from one fund to the next: a shorter name is in the
-          // middle of that room, and a longer one is set smaller to go in it
+          // middle of that room, on one line or two at its own size, and only one too long for two lines is set
+          // smaller to go in them
           <View style={{ height: 78 }}>
-            <Swap id={fundId(fund)} enter={enter} exit={exit} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 78, justifyContent: 'center' }}>
-              <GapText
-                family="walsheim" medium size={35} lineHeight={39} color={ColorScale.contentPrimary} align="center"
-                numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.6}
-                accessibilityRole="header" accessibilityLabel={fund.name}
-              >
-                {fund.title}
-              </GapText>
+            <Swap id={fundId(fund)} enter={enter} exit={exit} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 78 }}>
+              {/* The name is measured in more room than its two lines' 78: two lines of 39 come to a hair over 78 in
+                  whole pixels, and Android, finding the name too tall for exactly 78, set every two-line name small
+                  enough for one line. With room to spare it is set smaller only when it would take a third */}
+              <View style={{ position: 'absolute', left: 0, right: 0, top: -20, bottom: -20, justifyContent: 'center' }}>
+                <GapText
+                  family="walsheim" medium size={35} lineHeight={39} color={ColorScale.contentPrimary} align="center"
+                  numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.6}
+                  accessibilityRole="header" accessibilityLabel={fund.name}
+                >
+                  {fund.title}
+                </GapText>
+              </View>
             </Swap>
           </View>
         )}
