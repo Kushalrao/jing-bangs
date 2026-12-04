@@ -17,7 +17,7 @@ Last updated 2026-12-04.
    installs. Reading files, `stat`, `diff` against a copy, and the two import scripts in `scripts/` (which only
    read it) are fine. This is a standing instruction from the owner.
 2. All work happens in this directory, `/Users/kushal/onboarding v2 react`. **The path contains spaces: quote it.**
-3. This is not a git repository. Do not `git init`, commit or push unless asked.
+3. It is a git repository since 2026-12-04, pushed to the private GitHub repo `Kushalrao/onboarding-v2-react` (branch `main`). Commit and push only when the owner asks.
 4. Run `npx tsc --noEmit` and `npx expo lint` before calling anything done. Expected today: 0 type errors, and
    lint at `0 errors, 149 warnings` (the warnings are React Compiler readiness rules, downgraded on purpose in
    `eslint.config.js`; Reanimated's `value.value = …` trips them).
