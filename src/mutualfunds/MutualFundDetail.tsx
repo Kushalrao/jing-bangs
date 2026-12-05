@@ -5,12 +5,12 @@ import {
   BackHandler, Image, Pressable, ScrollView, StyleProp, StyleSheet, TextProps, useWindowDimensions, View, ViewStyle,
 } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
-import Animated, { SharedValue, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { SharedValue, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { EdgeInsets, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  AgentFace, animate, BorderTokens, ColorScale, DsText, easeOut, footLift, GapText, Haptics, hex, ImageName, images, Img, Motion, Presence,
-  RadiusTokens, shadow, ShadowToken, SpacingScale, spring, Swap,
+  AgentFace, animate, BorderTokens, ColorScale, Curves, DsText, easeOut, footLift, GapText, Haptics, hex, ImageName, images, Img, Motion, Presence,
+  RadiusTokens, shadow, ShadowToken, SpacingScale, spring, springConfig, Swap,
 } from '../ds';
 import { FigmaText } from '../onboarding/gestures/FigmaText';
 import {
@@ -138,6 +138,17 @@ const OPEN_GROW = spring(0.58, 0.7);
 const CLOSE_MOVE = spring(0.42, 0.84);
 const CLOSE_GROW = spring(0.46, 0.76);
 const PUSH = spring(0.45, 0.92);
+// "Fund rank & review" rising from the foot of the screen and going back down to it, as a sheet does: no give
+const SHEET_RISE = spring(0.5, 0.92);
+const SHEET_FALL = spring(0.42, 0.95);
+/**
+ * A tap lifts the dial off the page, a tenth larger, before it comes down to its size in the sheet (the owner's, not
+ * a frame's): up at once under the finger, the rest of the way as the sheet sets off, then down with a little give
+ */
+const DIAL_LIFTED = 1.1;
+const DIAL_LIFT = easeOut(0.16);
+const DIAL_LIFT_REST = { duration: 110, easing: Curves.easeOut };
+const DIAL_LAND = springConfig(0.5, 0.8);
 const STICK = spring(0.35, 0.85);
 /** How far a row's shadows are let reach past it: a sideways scroller clips what it holds on Android */
 const REACH = 60;
@@ -301,14 +312,18 @@ function FundPage({
   /** How far down the page the tabs are */
   const tabsTop = useRef<number | null>(null);
   /**
-   * "Fund rank & review" is up, opened out of the dial (`FundRankSheet`), or on its way there or back: where the
-   * dial's own 200 was on the page when it opened
+   * "Fund rank & review" is up, risen from the foot of the screen under the dial (`FundRankSheet`), or on its way
+   * there or back: where the dial's own 200 was on the page when it opened
    */
   const [rankSheet, setRankSheet] = useState<Box | null>(null);
-  /** How far it has travelled from the dial's place, 0, to its own, 1, and how far it has grown, as a pop-up's */
+  /** How far the sheet has risen, 0 under the foot of the screen to 1 in its place, and the dial over it with it */
   const sheetMove = useSharedValue(0);
-  const sheetGrow = useSharedValue(0);
+  /** The dial's size, the page's own and the one over the sheet alike: 1 on the page, lifted at a tap, the sheet's */
+  const sheetGrow = useSharedValue(1);
   const sheetClosing = useRef(false);
+  /** Whether it is up, for what the cards call: they are not made again as it comes and goes */
+  const rankSheetUp = useRef(false);
+  rankSheetUp.current = rankSheet !== null;
   /** The dial's room on the page, for the sheet to open out of */
   const dial = useRef<React.ComponentRef<typeof View>>(null);
   /**
@@ -367,7 +382,7 @@ function FundPage({
   // MARK: Pop-ups
 
   const open = (section: PopSection) => {
-    if (popUp !== null || rankSheet !== null || ask.held !== null) return;
+    if (popUp !== null || rankSheetUp.current || ask.held !== null) return;
     const card = cards.current[section];
     if (!card || !page.current) return;
     Haptics.tap();
@@ -394,7 +409,7 @@ function FundPage({
 
   // MARK: Fund rank & review
 
-  /** A tap on the dial: "Fund rank & review" opens out of it */
+  /** A tap on the dial: "Fund rank & review" rises from the foot of the screen, under the dial */
   const openRankSheet = () => {
     if (rankSheet !== null || popUp !== null || showing !== 'rank' || !dial.current || !page.current) return;
     Haptics.tap();
@@ -403,22 +418,32 @@ function FundPage({
       room.measureInWindow((x, y, width) => {
         sheetClosing.current = false;
         sheetMove.value = 0;
-        sheetGrow.value = 0;
-        // The dial's own 200, in the middle of its room and 9 into it, is what the sheet opens out of
+        // The dial's own 200, in the middle of its room and 9 into it, is where the dial over the sheet starts
         setRankSheet({ x: x - pageX + (width - DIAL_SIDE) / 2, y: y - pageY + 9, width: DIAL_SIDE, height: DIAL_SIDE });
-        // It starts in the dial's place and sets off once it is there
-        animate(sheetMove, 1, OPEN_MOVE);
-        animate(sheetGrow, 1, OPEN_GROW);
+        // Lifted under the finger at once, on the page, measured first as it lay: the sheet is a moment in coming
+        animate(sheetGrow, DIAL_LIFTED, DIAL_LIFT);
       });
     });
+  };
+
+  /**
+   * The sheet is there, under the foot of the screen, with the dial over the page's: they set off. Started from the
+   * sheet's own first pass, not from the tap: a spring begun before the sheet was drawn was part gone, or all of it,
+   * by the time there was anything to see.
+   */
+  const riseRankSheet = () => {
+    if (sheetClosing.current) return;
+    animate(sheetMove, 1, SHEET_RISE);
+    // What is left of the lift, then down to its size in the sheet as it gets there
+    sheetGrow.value = withSequence(withTiming(DIAL_LIFTED, DIAL_LIFT_REST), withSpring(FundRankSheet.dialScale, DIAL_LAND));
   };
 
   const closeRankSheet = () => {
     if (rankSheet === null || sheetClosing.current) return;
     sheetClosing.current = true;
     Haptics.tap();
-    animate(sheetMove, 0, CLOSE_MOVE);
-    animate(sheetGrow, 0, CLOSE_GROW, (finished) => {
+    animate(sheetMove, 0, SHEET_FALL);
+    animate(sheetGrow, 1, SHEET_FALL, (finished) => {
       if (finished) setRankSheet(null);
     });
   };
@@ -707,9 +732,13 @@ function FundPage({
     // first, leaves them as they are until their own fund follows. What they call (`open`, `openSwitchPlan`,
     // `section`) reads only these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  )), [cardsIn, cardsFund, ranking, layout, period, fit, popUp, rankSheet, switchPlan, ask.held]);
+  )), [cardsIn, cardsFund, ranking, layout, period, fit, popUp, switchPlan, ask.held]);
 
   const placed = useAnimatedStyle(() => ({ marginTop: dialTop.value }));
+  // The page's own dial is the one seen until the dial over the sheet sets off, and again the moment that one is
+  // back in its place: the two change over in the frame they are drawn in, on the UI thread, with nothing between
+  // Its size is the lifted dial's too, so that a tap lifts it here before the other takes over, at the same size
+  const lifted = useAnimatedStyle(() => ({ opacity: sheetMove.value > 0.001 ? 0 : 1, transform: [{ scale: sheetGrow.value }] }));
   const saidRoom = useAnimatedStyle(() => ({ height: saidTall.value }));
   const tabsRoom = useAnimatedStyle(() => ({ marginTop: tabsGap.value }));
   const namedSeen = useAnimatedStyle(() => ({ opacity: marketWords.value, filter: [{ blur: 8 * (1 - marketWords.value) }] }));
@@ -731,7 +760,7 @@ function FundPage({
             bar (454:10528). While the sheet is up the dial is in it, and not here.
             Gap: the dial is 22 under the name, and 106 under the status bar apart (1 of it the line over the page);
             no spacing token */}
-        <Animated.View ref={dial} collapsable={false} style={[{ opacity: rankSheet !== null ? 0 : 1 }, placed]}>
+        <Animated.View ref={dial} collapsable={false} style={[{ transformOrigin: ['50%', 9 + DIAL_SIDE / 2, 0] }, placed, lifted]}>
           <FundRankBadge
             rank={String(rank)} score={score} ranks={ranking.count} showing={showing}
             onTap={openRankSheet} onTurn={turn}
@@ -918,6 +947,7 @@ function FundPage({
             rank={rank} among={ranking.among} score={score}
             spin={(rank - ranking.rank(opened)) * 30}
             label={`Fund rank ${rank} of ${ranking.count}, score ${score.toFixed(1)} of 5`}
+            onUp={riseRankSheet}
             onClose={closeRankSheet}
           />
         )}
@@ -1976,43 +2006,57 @@ function PopUpRow({ name, under, share, children }: { name: string; under: strin
 // MARK: Fund rank & review
 
 /**
- * 532:9525: "Fund rank & review", 11 from the screen's sides and 39 under the status bar, opened out of the dial as
- * the page's cards open out into their pop-ups: it starts as the dial's own round, in the dial's place, and grows to
- * the sheet as it travels there, what is in it coming in once it has room. The dial goes with it, from its place on
- * the page to its place in the sheet, a little smaller: it is drawn here, over the sheet, turned as the page's is.
- * A tap outside the sheet, or on its cross, takes it back into the dial.
+ * 532:9525: "Fund rank & review", 11 from the screen's sides and 39 under the status bar. It comes up from the foot of
+ * the screen as a sheet does, whole, and goes back down to it. The dial does not go with the sheet: it is lifted off
+ * the page where it is, over the sheet rising behind it, and settles the short way into the sheet's place for it, a
+ * little smaller; going back, the sheet goes down and the dial sits on the page again. It is drawn here, over the
+ * sheet, turned as the page's is. A tap outside the sheet, or on its cross, takes it back.
+ *
+ * The owner asked for this in place of the sheet opening out of the dial's round, which is how iOS has it.
  */
-function RankSheetLayer({ from, size, insets, move, grow, rank, among, score, spin, label, onClose }: {
+function RankSheetLayer({ from, size, insets, move, grow, rank, among, score, spin, label, onUp, onClose }: {
   from: Box; size: Size; insets: EdgeInsets; move: SharedValue<number>; grow: SharedValue<number>;
-  rank: number; among: string; score: number; spin: number; label: string; onClose: () => void;
+  rank: number; among: string; score: number; spin: number; label: string;
+  /** It is drawn, under the foot of the screen: it can set off */
+  onUp: () => void;
+  onClose: () => void;
 }) {
+  // Three frames after it is there, so that the dial drawn here is over the page's before the page's is put out: a
+  // canvas has its picture a frame or two after it is made, and set off after one frame the dial was gone for one
+  const up = useRef(onUp);
+  up.current = onUp;
+  useEffect(() => {
+    let frames = 3;
+    let frame = requestAnimationFrame(function wait() {
+      frames -= 1;
+      if (frames > 0) frame = requestAnimationFrame(wait);
+      else up.current();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
   const to = { x: 11, y: insets.top + 39, width: size.width - 22, height: FundRankSheet.height };
   // The dial's own 200: from where it is on the page to where the sheet has it
   const dialTo = FundRankSheet.dialPlace(to.width);
   const dialScale = FundRankSheet.dialScale;
+  // Its middle, which it grows and shrinks about: `grow` is its size, lifted at the tap and the sheet's at rest
+  const half = DIAL_SIDE / 2;
+  const middleFrom = { x: from.x + half, y: from.y + half };
+  const middleTo = { x: to.x + dialTo.x + half * dialScale, y: to.y + dialTo.y + half * dialScale };
+  // How far under its place the sheet starts: its top at the foot of the screen
+  const drop = size.height - to.y;
 
-  const cover = useAnimatedStyle(() => ({ opacity: unit(grow.value) }));
-  const box = useAnimatedStyle(() => {
-    const grown = unit(grow.value);
-    return {
-      left: from.x + (to.x - from.x) * move.value,
-      top: from.y + (to.y - from.y) * move.value,
-      width: from.width + (to.width - from.width) * grow.value,
-      height: Math.max(from.height + (to.height - from.height) * grow.value, 1),
-      borderRadius: from.width / 2 + (RadiusTokens.radius27 - from.width / 2) * grown,
-    };
-  });
-  const clip = useAnimatedStyle(() => ({ borderRadius: from.width / 2 + (RadiusTokens.radius27 - from.width / 2) * unit(grow.value) }));
-  const ground = useAnimatedStyle(() => ({
-    opacity: Math.min(unit(grow.value) / 0.15, 1),
-    borderRadius: from.width / 2 + (RadiusTokens.radius27 - from.width / 2) * unit(grow.value),
-  }));
-  // What is in it comes in once the sheet has room for it
-  const inside = useAnimatedStyle(() => ({ opacity: unit((grow.value - 0.45) / 0.4) }));
+  const cover = useAnimatedStyle(() => ({ opacity: unit(move.value) }));
+  const risen = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - move.value) * drop }] }));
+  // Only one dial is ever seen: this one while it is off its place on the page, the page's own (`lifted`) while it
+  // is in it, the two changing over in one frame. Both seen at once, before the rise and after the fall, cast the
+  // dial's shadow twice for a moment and it blinked. In its place this one is all but clear, not clear, so that
+  // Android goes on drawing it: a canvas kept clear had no picture for the first frames it was wanted
   const dialAt = useAnimatedStyle(() => ({
-    left: from.x + (to.x + dialTo.x - from.x) * move.value,
-    top: from.y + (to.y + dialTo.y - from.y) * move.value,
-    transform: [{ scale: 1 + (dialScale - 1) * grow.value }],
+    opacity: move.value > 0.001 ? 1 : 0.01,
+    left: middleFrom.x + (middleTo.x - middleFrom.x) * move.value - half,
+    top: middleFrom.y + (middleTo.y - middleFrom.y) * move.value - half,
+    transform: [{ scale: grow.value }],
   }));
 
   return (
@@ -2026,22 +2070,20 @@ function RankSheetLayer({ from, size, insets, move, grow, rank, among, score, sp
           style={[StyleSheet.absoluteFill, { backgroundColor: hex(0xf5f3f2, 0.94) }]}
         />
       </Animated.View>
-      <Animated.View style={[{ position: 'absolute' }, box]}>
-        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: ColorScale.surfaceWidget }, dsShadow('shadow3'), ground]} />
-        <Animated.View style={[StyleSheet.absoluteFill, { overflow: 'hidden' }, clip]}>
+      <Animated.View style={[{ position: 'absolute', left: to.x, top: to.y, width: to.width, height: to.height }, risen]}>
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: ColorScale.surfaceWidget, borderRadius: RadiusTokens.radius27 }, dsShadow('shadow3')]} />
+        <View style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: RadiusTokens.radius27 }]}>
           {/* A tap inside it is not a tap on the page behind it */}
           <Pressable accessible={false} onPress={() => {}} style={StyleSheet.absoluteFill} />
-          <Animated.View style={[{ position: 'absolute', left: 0, top: 0, width: to.width, height: to.height }, inside]}>
-            <FundRankSheet rank={rank} among={among} score={score} onClose={onClose} />
-          </Animated.View>
-        </Animated.View>
+          <FundRankSheet rank={rank} among={among} score={score} onClose={onClose} />
+        </View>
       </Animated.View>
       {/* 541:10777: the dial, as the page has it, turned to the rank it is on */}
       <Animated.View
         pointerEvents="none"
         accessible
         accessibilityLabel={label}
-        style={[{ position: 'absolute', width: DIAL_SIDE, height: DIAL_SIDE, transformOrigin: 'left top' }, dialAt]}
+        style={[{ position: 'absolute', width: DIAL_SIDE, height: DIAL_SIDE }, dialAt]}
       >
         <FundDial.Still rank={String(rank)} score={score} worded spin={spin} />
       </Animated.View>

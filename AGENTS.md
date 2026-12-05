@@ -19,7 +19,7 @@ Last updated 2026-12-04.
 2. All work happens in this directory, `/Users/kushal/onboarding v2 react`. **The path contains spaces: quote it.**
 3. It is a git repository since 2026-12-04, pushed to the public GitHub repo `Kushalrao/jing-bangs` (branch `main`). Commit and push only when the owner asks.
 4. Run `npx tsc --noEmit` and `npx expo lint` before calling anything done. Expected today: 0 type errors, and
-   lint at `0 errors, 156 warnings` (the warnings are React Compiler readiness rules, downgraded on purpose in
+   lint at `0 errors, 157 warnings` (the warnings are React Compiler readiness rules, downgraded on purpose in
    `eslint.config.js`; Reanimated's `value.value = …` trips them).
 5. The iOS source is the spec, and **it changes** (see "Keeping in sync with iOS"). When asked to "update",
    "sync", or "make changes as per the original", that means: find what changed in the Swift and port it.
@@ -528,6 +528,18 @@ Deliberate or accepted; do not "fix" them without being asked.
 - **The fund's name on its page:** on one line or two at its own 35; only a name too long for two lines is set
   smaller, as on iOS. Android had been setting every two-line name small enough for one, because two lines of 39
   come to a hair over the name's 78 in whole pixels; the name is now measured in more room than that.
+- **"Fund rank & review" (2026-12-05, the owner's choice, not iOS's):** a tap on the dial brings the sheet up from the
+  foot of the screen, whole, and it goes back down the same way (`RankSheetLayer`, `SHEET_RISE`, `SHEET_FALL` in
+  `MutualFundDetail.tsx`); on iOS it opens out of the dial's own round. The dial is not carried by the sheet: a copy
+  drawn over the sheet starts exactly over the page's and glides the short way into the sheet's place for it (a
+  little up, 179 of its 200), and the two change over in one frame on the UI thread, at both ends (`lifted`,
+  `dialAt`): seen together they cast the dial's shadow twice and it blinked. The waiting copy is at 1% (`0.01`), not
+  clear, and the rise waits three frames, because Android draws a clear or a new canvas late. A tap lifts the dial
+  to 1.1 of its size first (`DIAL_LIFTED`, on the page's own dial, at once), and it comes down to the sheet's 179 as
+  the sheet arrives (`sheetGrow` is the size of both dials); going back it shrinks straight to the page's. The rise is started by the sheet
+  once it is drawn (`onUp`), and the Market cards are not made again as the sheet comes and goes (`rankSheetUp`):
+  before that the tap redrew the page first and the spring was over before the sheet showed (about 1.8 s from tap to
+  sheet on the emulator, now about 70 ms).
 
 ## Things that cost time before
 
